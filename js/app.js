@@ -6,6 +6,7 @@ import * as natale from './natale.js';
 import { ask, toast } from './ui.js';
 import * as dial from './dial.js';
 import * as sync from './sync.js';
+import * as cal from './calendario.js';
 import * as spotify from './spotify.js';
 import * as piano from './piano.js';
 import { subj, pickCurrent, renderStudy, renderStats } from './studio.js';
@@ -256,6 +257,7 @@ function renderSettings() {
       ${navigator.audioSession ? sw('silenzioso', 'Suona anche in modalità silenziosa', 'Può mettere in pausa la musica di altre app') : ''}${sw('notifiche', 'Notifica', notifState(), nOff)}
       <div class="note ${isIOS ? 'strong' : ''}"><p>${IOS_NOTE}</p></div></section>
     <section><h3>Sincronizzazione</h3><div id="sync-box">${sync.html()}</div></section>
+    <section><h3>Calendario</h3><div id="cal-box">${cal.html()}</div></section>
     <section><h3>Dati</h3><p class="muted">Una copia di sicurezza da conservare dove vuoi. Token e accessi non vengono esportati.</p><div class="row"><button class="btn grow" data-a="export">Esporta JSON</button><button class="btn grow" data-a="import">Importa JSON</button></div><input type="file" id="imp" accept=".json,application/json" hidden><button class="btn danger" data-a="wipe">Cancella tutti i dati</button></section>
     ${standalone() ? '' : `<section><h3>Installazione</h3>${installEvt ? '<button class="btn primary" data-a="install">Installa Lume</button>' : `<p>${isIOS ? 'Apri questa pagina in Safari, tocca Condividi e poi "Aggiungi alla schermata Home". L\'app installata si apre a schermo intero e ha dati separati da Safari: collega la sincronizzazione o esportali prima, se ne hai già.' : 'Con Chrome o Edge usa l\'icona di installazione nella barra degli indirizzi.'}</p>`}</section>`}
     <section class="keys"><h3>Scorciatoie da tastiera</h3><dl><div><dt>Spazio</dt><dd>avvia o metti in pausa</dd></div><div><dt>R</dt><dd>azzera la fase</dd></div><div><dt>N</dt><dd>fase successiva</dd></div><div><dt>F</dt><dd>schermo intero</dd></div><div><dt>C</dt><dd>modalità focus</dd></div></dl><p class="muted">Se hai appena usato il player musicale, fai clic fuori: finché è attivo riceve lui i tasti.</p></section></div>`;
@@ -267,6 +269,8 @@ sheet.addEventListener('click', async e => {
   if (a === 'test') { if (!S.settings.sfx) toast({ text: 'Il suono è disattivato.' }); audio.chime('studio'); }
   if (a === 'export') shareFile(`lume-${dayKey()}.json`, exportJSON(), 'application/json');
   if (a === 'sync-setup') { sheet.close(); await sync.openSetup(); if (sync.connected()) { renderSettings(); sheet.showModal(); } }
+  if (a === 'cal-setup') { sheet.close(); await cal.openSetup(); }
+  if (a === 'cal-now') { const b = e.target.closest('button'); b.disabled = true; try { await cal.refresh(t => toast({ text: t })); toast({ text: 'Calendario aggiornato.' }); } catch (x) { toast({ text: x.message, ms: 9000 }); } b.disabled = false; }
   if (a === 'sync-now') sync.sync();
   if (a === 'sync-code') { try { await navigator.clipboard.writeText(sync.code()); toast({ text: 'Codice copiato. Incollalo in Lume sull\'altro dispositivo.' }); } catch { sheet.close(); ask({ title: 'Codice di collegamento', html: `<textarea readonly rows="5">${esc(sync.code())}</textarea>` }); } }
   if (a === 'sync-off') { sync.disconnect(); toast({ text: 'Dispositivo scollegato. I dati restano qui e su GitHub.' }); }
@@ -293,7 +297,8 @@ sheet.addEventListener('change', async e => {
     } catch (err) { sheet.close(); ask({ title: 'Importazione non riuscita', html: `<p>${esc(err.message)}</p>` }); }
   }
 });
-on('sync', () => { const b = $('sync-box'); if (b && sheet.open) b.innerHTML = sync.html(); $('b-settings').classList.toggle('alert', sync.state.status === 'error'); });
+on('sync', () => { const b = $('sync-box'); if (b && sheet.open) { b.innerHTML = sync.html(); $('cal-box').innerHTML = cal.html(); } $('b-settings').classList.toggle('alert', sync.state.status === 'error' || !!(cal.active() && cal.info().errore)); });
+on('synced', cal.tick); on('unlinked', cal.forget);
 on('file', f => shareFile(f.name, f.text, f.type));
 async function shareFile(name, text, type) {
   const blob = new Blob([text], { type }), file = new File([blob], name, { type });

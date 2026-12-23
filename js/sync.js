@@ -16,7 +16,7 @@ function set(status, msg = '') { Object.assign(state, { status, msg }); if (stat
 const enc = t => { const b = new TextEncoder().encode(t); let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); };
 const dec = t => new TextDecoder().decode(Uint8Array.from(atob(t.replace(/\s/g, '')), c => c.charCodeAt(0)));
 
-async function call(path, opt = {}, c = cfg) {
+export async function call(path, opt = {}, c = cfg) {
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);
   try {
     // Solo intestazioni ammesse dal CORS di GitHub.
@@ -75,7 +75,7 @@ export function sync() {
         if (i >= 5) throw new SyncError('Un altro dispositivo sta scrivendo: riprovo tra poco.');
         await new Promise(r => setTimeout(r, 400 * 2 ** i * (.5 + Math.random())));
       }
-      failed = false; set('ok'); return true;
+      failed = false; set('ok'); emit('synced'); return true;
     } catch (e) {
       if (cfg !== mine) return false;
       set('error', e instanceof SyncError ? e.message : 'Sincronizzazione non riuscita. Riprovo da sola.');
@@ -119,7 +119,7 @@ export async function connect(c) {
   poll();
 }
 export function disconnect() {
-  cfg = null; clearTimeout(pushT); clearTimeout(pollT); localStorage.removeItem(CFG); armGate(); set('off');
+  cfg = null; clearTimeout(pushT); clearTimeout(pollT); localStorage.removeItem(CFG); armGate(); emit('unlinked'); set('off');
 }
 export async function openSetup() {
   const link = (h, t) => `<a href="${h}" target="_blank" rel="noopener">${t}</a>`;

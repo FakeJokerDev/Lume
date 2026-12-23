@@ -49,7 +49,7 @@ const defaults = () => ({
   seg: {},            // { inizio(base36): [ms, idMateria] }
   pom: {},            // { idSessione: [istante di fine, idAttività, idMateria] }
   old: {},            // giornate salvate dalla prima versione, già sommate per giorno
-  plan: { blocks: [], cfg: { disp: [120, 120, 120, 120, 120, 180, 0], inizio: '15:00' } }, // disp: minuti da lunedì a domenica
+  plan: { blocks: [], cfg: { disp: [120, 120, 120, 120, 120, 180, 0], inizio: '15:00', fine: '23:00' } }, // disp: minuti da lunedì a domenica
   del: {}, meta: { set: 0, xm: 0, cur: 0, cfg: 0, sp: 0 }, // cancellazioni e date di modifica, per la sincronizzazione
   music: { favs: [], last: null, cat: 'studio', spId: '' },
   ambient: { vol: 0.8, mix: { pioggia: 0, vento: 0, marrone: 0, camino: 0, inverno: 0 } },
@@ -115,6 +115,7 @@ export function normalize(raw) {
   if (isObj(pl.cfg)) {
     if (Array.isArray(pl.cfg.disp) && pl.cfg.disp.length === 7) s.plan.cfg.disp = pl.cfg.disp.map(v => Math.round(num(v, 0, 960, 0)));
     if (isTime(pl.cfg.inizio)) s.plan.cfg.inizio = pl.cfg.inizio;
+    if (isTime(pl.cfg.fine)) s.plan.cfg.fine = pl.cfg.fine;
   }
   if (isObj(raw.del)) for (const [k, v] of Object.entries(raw.del)) if (isId(k) && v > Date.now() - 180 * 864e5) s.del[k] = num(v, 0, 1e14, 0);
   const v1 = !(raw.v >= 2) && isObj(raw.settings) ? 1 : 0;

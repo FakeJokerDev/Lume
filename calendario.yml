@@ -1,0 +1,198 @@
+# Lume e Calendario Apple. Sta in .github/workflows/ del repository privato con i dati di Lume.
+# Legge gli impegni da iCloud e scrive i blocchi di studio nel calendario "Lume".
+# Gli altri calendari non vengono mai modificati.
+name: Calendario
+on:
+  schedule:
+    - cron: '17 * * * *'
+  repository_dispatch:
+    types: [calendario]
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/calendario.yml']
+permissions:
+  contents: write
+concurrency:
+  group: calendario
+jobs:
+  calendario:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      TZ: 'Europe/Rome'
+      UTENTE: ${{ secrets.ICLOUD_UTENTE }}
+      PASSWORD: ${{ secrets.ICLOUD_PASSWORD }}
+      GOOGLE: ${{ secrets.GOOGLE_ICAL }}
+      GH: ${{ github.token }}
+    steps:
+      - run: |
+          PIP_BREAK_SYSTEM_PACKAGES=1 python3 -m pip install -q --disable-pip-version-check icalendar==7.3.3 recurring-ical-events==3.10.3
+          cat > "$RUNNER_TEMP/calendario.py" <<'PY'
+          import base64, http.client, json, os, sys, time, urllib.error, urllib.request
+          import xml.etree.ElementTree as ET
+          from datetime import date, datetime, timedelta, timezone
+          from urllib.parse import quote, urljoin, urlsplit
+          from xml.sax.saxutils import escape
+          from zoneinfo import ZoneInfo
+          import icalendar, recurring_ical_events
+
+          E = os.environ
+          TZ = ZoneInfo(E['TZ'])
+          DAV = E.get('DAV_URL', 'https://caldav.icloud.com/')
+          API = f"{E.get('GITHUB_API_URL', 'https://api.github.com')}/repos/{E['GITHUB_REPOSITORY']}/contents/"
+          D, C, S = '{DAV:}', '{urn:ietf:params:xml:ns:caldav}', '{http://calendarserver.org/ns/}'
+          NS = 'xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:s="http://calendarserver.org/ns/"'
+          class Errore(Exception): pass
+
+          def dav(method, url, body=None, depth=None, ctype='application/xml; charset=utf-8', extra=None):
+              for _ in range(5):
+                  u = urlsplit(url)
+                  # La password va solo ai server Apple.
+                  if 'DAV_URL' not in E and (u.scheme != 'https' or not u.hostname.endswith('.icloud.com')): raise Errore('Risposta inattesa da iCloud.')
+                  con = (http.client.HTTPSConnection if u.scheme == 'https' else http.client.HTTPConnection)(u.hostname, u.port, timeout=40)
+                  head = {'Authorization': 'Basic ' + base64.b64encode(f"{E['UTENTE'].strip()}:{E['PASSWORD'].strip()}".encode()).decode(), 'Content-Type': ctype, 'User-Agent': 'Lume', **(extra or {})}
+                  if depth is not None: head['Depth'] = str(depth)
+                  con.request(method, u.path or '/', body.encode() if body else None, head)
+                  r = con.getresponse(); data = r.read(); loc = r.getheader('Location'); con.close()
+                  if r.status in (301, 302, 307, 308) and loc: url = urljoin(url, loc); continue
+                  if r.status == 401: raise Errore('Apple ha rifiutato l\'accesso: controlla ICLOUD_UTENTE e crea una nuova password specifica per le app.')
+                  return r.status, data, url
+              raise Errore('Troppi rimandi da iCloud.')
+
+          def multi(method, url, body, depth):
+              st, data, url = dav(method, url, body, depth)
+              if st != 207: raise Errore(f'iCloud ha risposto con un errore ({st}).')
+              for r in ET.fromstring(data).iter(D + 'response'):
+                  yield urljoin(url, r.findtext(D + 'href')), r
+
+          def trova(url, prop, tag):
+              for base, r in multi('PROPFIND', url, f'<d:propfind {NS}><d:prop><{prop}/></d:prop></d:propfind>', 0):
+                  h = r.find(f'.//{tag}/{D}href')
+                  if h is not None: return urljoin(base, h.text)
+              raise Errore('iCloud non mostra i calendari di questo account.')
+
+          def calendari():
+              home = trova(trova(DAV, 'd:current-user-principal', D + 'current-user-principal'), 'c:calendar-home-set', C + 'calendar-home-set')
+              body = f'<d:propfind {NS}><d:prop><d:displayname/><d:resourcetype/><c:supported-calendar-component-set/><s:source/></d:prop></d:propfind>'
+              for url, r in multi('PROPFIND', home, body, 1):
+                  nome, src = (r.findtext('.//' + D + 'displayname') or '').strip(), r.find(f'.//{S}source/{D}href')
+                  comp = [c.get('name') for c in r.iter(C + 'comp')]
+                  if r.find(f'.//{D}resourcetype/{S}subscribed') is not None: yield nome, None, src.text if src is not None else None
+                  elif r.find(f'.//{D}resourcetype/{C}calendar') is not None and (not comp or 'VEVENT' in comp): yield nome, url, None
+
+          def eventi(url, a, b):
+              z = lambda d: d.strftime('%Y%m%dT000000Z')
+              body = f'<c:calendar-query {NS}><d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:time-range start="{z(a)}" end="{z(b)}"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>'
+              for href, r in multi('REPORT', url, body, 1):
+                  t = r.findtext('.//' + C + 'calendar-data')
+                  if t: yield href, t
+
+          def scarica(url):
+              url = 'https://' + url.strip().split('://', 1)[-1] if 'DAV_URL' not in E else url
+              with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'Lume'}), timeout=40) as r: return r.read(20_000_000).decode('utf-8', 'replace')
+
+          def locale(d):  # ora locale; senza fuso l'ora è già quella locale
+              return d.astimezone(TZ) if d.tzinfo else d.replace(tzinfo=TZ)
+
+          def impegni(testo, a, b):  # [giorno, minuto inizio, minuto fine, titolo]; i minuti sono vuoti per gli eventi di tutto il giorno
+              for cal in icalendar.Calendar.from_ical(testo, multiple=True):
+                  for e in recurring_ical_events.of(cal, skip_bad_series=True).between(a, b):
+                      if str(e.get('STATUS', '')).upper() == 'CANCELLED': continue
+                      titolo, s, f = str(e.get('SUMMARY', '') or 'Impegno')[:120], e.start, e.end
+                      if not isinstance(s, datetime):
+                          while s < max(f, e.start + timedelta(days=1)):
+                              if a <= s < b: yield [s.isoformat(), None, None, titolo]
+                              s += timedelta(days=1)
+                          continue
+                      if str(e.get('TRANSP', '')).upper() == 'TRANSPARENT': continue  # segnato come "libero"
+                      s, f = locale(s), locale(f)
+                      while s < f:
+                          notte = datetime.combine(s.date() + timedelta(days=1), datetime.min.time(), TZ)
+                          z = min(f, notte)
+                          if a <= s.date() < b: yield [s.date().isoformat(), s.hour * 60 + s.minute, 1440 if z == notte else z.hour * 60 + z.minute, titolo]
+                          s = notte
+
+          def voluti(lume, oggi):  # quello che deve esserci nel calendario "Lume": {uid: (inizio, fine, titolo, avviso)}
+              nomi = {x['id']: x for x in lume.get('subjects', [])}; att = {x['id']: x for x in lume.get('tasks', [])}; out = {}
+              for b in lume.get('blocks', []):
+                  if b.get('done') or b['date'] < oggi.isoformat(): continue
+                  titolo = b.get('title') or att.get(b.get('task'), {}).get('title') or nomi.get(b.get('subject'), {}).get('name') or 'Studio'
+                  g = date.fromisoformat(b['date'])
+                  if b.get('start'):
+                      h, m = map(int, b['start'].split(':')); s = datetime(g.year, g.month, g.day, h, m, tzinfo=TZ).astimezone(timezone.utc)
+                      out[f"lume-{b['id']}"] = (s, s + timedelta(minutes=b['mins']), titolo, timedelta(minutes=-5))
+                  else: out[f"lume-{b['id']}"] = (g, g + timedelta(days=1), f"{titolo} ({b['mins']} min)", None)
+              for x in lume.get('exams', []):
+                  if x['date'] >= oggi.isoformat():
+                      g = date.fromisoformat(x['date']); out[f"lume-esame-{x['id']}"] = (g, g + timedelta(days=1), f"Esame: {x['name']}", timedelta(hours=-15))
+              return out
+
+          def ics(uid, v):
+              s, f, titolo, avviso = v; c = icalendar.Calendar(); c.add('prodid', '-//Lume//Piano//IT'); c.add('version', '2.0')
+              e = icalendar.Event(); e.add('uid', uid); e.add('dtstamp', datetime.now(timezone.utc)); e.add('dtstart', s); e.add('dtend', f); e.add('summary', titolo)
+              if not isinstance(s, datetime): e.add('transp', 'TRANSPARENT')
+              if avviso:
+                  a = icalendar.Alarm(); a.add('action', 'DISPLAY'); a.add('description', titolo); a.add('trigger', avviso); e.add_component(a)
+              c.add_component(e); return c.to_ical().decode()
+
+          def scrivi(url, lume, oggi):
+              want, n, dove = voluti(lume, oggi), 0, {}
+              for href, t in list(eventi(url, oggi - timedelta(days=1), oggi + timedelta(days=1500))):
+                  e = next(iter(icalendar.Calendar.from_ical(t).walk('VEVENT')), None); uid = str(e.get('UID', '')) if e else ''
+                  if not uid.startswith('lume-'): continue  # aggiunto a mano: non si tocca
+                  v = want.get(uid)
+                  if v and (e.start, e.end, str(e.get('SUMMARY', ''))) == v[:3]: del want[uid]; continue
+                  if v: dove[uid] = href; continue
+                  # un blocco già iniziato oggi e completato resta come traccia
+                  ora = datetime.now(timezone.utc)
+                  if (locale(e.start) < ora) if isinstance(e.start, datetime) else e.start < oggi: continue
+                  st = dav('DELETE', href)[0]; n += 1
+                  if st not in (200, 204, 404): raise Errore(f'iCloud non elimina un evento ({st}).')
+              for uid, v in want.items():
+                  st = dav('PUT', dove.get(uid) or url.rstrip('/') + '/' + quote(uid) + '.ics', ics(uid, v), ctype='text/calendar; charset=utf-8')[0]; n += 1
+                  if st not in (200, 201, 204): raise Errore(f'iCloud non accetta un evento ({st}).')
+              return n
+
+          def gh(path, method='GET', data=None, raw=False):
+              q = urllib.request.Request(API + path, json.dumps(data).encode() if data else None, method=method, headers={'Authorization': 'Bearer ' + E['GH'], 'Accept': 'application/vnd.github.raw+json' if raw else 'application/vnd.github+json', 'User-Agent': 'Lume'})
+              try:
+                  with urllib.request.urlopen(q, timeout=40) as r: return json.loads(r.read())
+              except urllib.error.HTTPError as x:
+                  if x.code == 404 and method == 'GET': return None
+                  raise
+
+          def main():
+              oggi = datetime.now(TZ).date(); a, b = oggi, oggi + timedelta(days=200); err, note, lista, lume_url = '', [], [], None
+              vecchio = gh('calendario.json', raw=True) or {}
+              try:
+                  if not E['UTENTE'].strip() or not E['PASSWORD'].strip(): raise Errore('Mancano i segreti ICLOUD_UTENTE e ICLOUD_PASSWORD.')
+                  fonti = [('Google', None, u) for u in E.get('GOOGLE', '').split()]
+                  for nome, url, src in [*calendari(), *fonti]:
+                      if url and nome.lower() == 'lume': lume_url = url; continue
+                      try:
+                          testi = [t for _, t in eventi(url, a - timedelta(days=1), b + timedelta(days=1))] if url else [scarica(src)] if src else []
+                      except Errore: raise
+                      except Exception: note.append(f'Non riesco a leggere il calendario {nome}.'); continue
+                      for t in testi:
+                          try: lista += impegni(t, a, b)
+                          except Exception: note.append(f'Un evento del calendario {nome} non è leggibile.')
+                  if not lume_url: raise Errore('Manca il calendario "Lume": crealo in iCloud dall\'app Calendario.')
+                  lume = gh('lume.json', raw=True)
+                  if lume: print('Modifiche al calendario Lume:', scrivi(lume_url, lume, oggi))
+              except Errore as x: err = str(x)
+              except Exception as x: err = 'iCloud non risponde. Riprovo al prossimo aggiornamento.'; print(type(x).__name__)
+              lista = [list(x) for x in sorted({tuple(x) for x in lista}, key=lambda x: (x[0], x[1] if x[1] is not None else -1, x[3]))][:4000]
+              if err and not lista: lista = vecchio.get('impegni', [])
+              nuovo = {'v': 1, 'at': int(time.time() * 1000), 'errore': err, 'note': sorted(set(note))[:5], 'impegni': lista}
+              testo = base64.b64encode(json.dumps(nuovo, ensure_ascii=False, separators=(',', ':')).encode()).decode()
+              for i in range(6):
+                  sha = next((f['sha'] for f in gh('') or [] if f['name'] == 'calendario.json'), None)
+                  try: gh('calendario.json', 'PUT', {'message': 'Calendario', 'content': testo, **({'sha': sha} if sha else {})}); break
+                  except urllib.error.HTTPError as x:
+                      if x.code not in (409, 422) or i == 5: raise
+                      time.sleep(1 + i)
+              print(err or 'Fatto.'); sys.exit(1 if err else 0)
+
+          if __name__ == '__main__': main()
+          PY
+          python3 "$RUNNER_TEMP/calendario.py"
