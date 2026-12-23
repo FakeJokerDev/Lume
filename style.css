@@ -48,7 +48,7 @@ small{display:block;font-size:.875rem;color:var(--muted);font-weight:400}
 .view{grid-area:main;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;position:relative;z-index:1}
 .view:not(.v-timer){background:var(--bg);padding:12px calc(var(--sr) + 18px) 28px calc(var(--sl) + 18px)}
 body:not([data-view=timer]) .v-timer,.v-panel{display:none}
-body[data-view=studio] [data-v=studio],body[data-view=stats] [data-v=stats],body[data-view=natale] [data-v=natale],body[data-view=musica] [data-v=musica]{display:block}
+body[data-view=studio] [data-v=studio],body[data-view=piano] [data-v=piano],body[data-view=stats] [data-v=stats],body[data-view=natale] [data-v=natale],body[data-view=musica] [data-v=musica]{display:block}
 .block{max-width:560px;margin:0 auto 34px}
 .head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin-bottom:8px}
 
@@ -187,6 +187,38 @@ input[type=range]{width:100%;height:44px;accent-color:var(--accent);cursor:point
 .player.mini[data-app=youtube] .player-err{grid-area:2/1/3/3}
 .player.mini[data-app=spotify] .player-frame{height:80px;min-height:80px}
 
+/* ---- piano ---- */
+.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:0;margin:4px -14px 0}
+.week button{display:grid;justify-items:center;gap:2px;padding:6px 0 4px;border-radius:var(--r);border:1px solid transparent;min-height:112px}
+.week small{font-size:.8125rem}.week b{font:500 1.5rem/1.1 "Barlow Condensed",sans-serif}
+.week .now b{color:var(--accent)}
+.week [aria-pressed=true]{background:var(--field);border-color:var(--line2)}
+.load{width:8px;height:34px;border-radius:3px;background:var(--line);display:flex;align-items:end;overflow:hidden}.load u{display:block;width:100%;background:var(--accent)}
+.week .ex{font-size:.75rem;min-height:16px;font-weight:600}
+.exam-day{font-weight:600;padding:8px 0}
+.late{border:1px solid var(--line2);border-radius:var(--r);padding:12px 14px}
+.agenda .body{min-height:60px;justify-content:center;text-align:left;padding:8px 0}
+.agenda .closed .t{color:var(--muted);text-decoration:line-through}.go-b{color:var(--accent)}
+.full{width:100%;margin-bottom:10px}
+.week-in{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:8px}.week-in input{text-align:center;padding:8px 2px!important}
+.inline>input[type=time]{width:140px!important}
+/* ---- account ---- */
+.modal.wide{width:min(560px,calc(100vw - 28px))}
+.steps{padding-left:20px;display:grid;gap:10px;margin:8px 0 12px}.steps a{color:var(--accent)}
+.copy{display:flex;align-items:center;gap:8px;margin-top:6px}.copy code{flex:1;min-width:0;overflow-wrap:anywhere;font:500 .9375rem Barlow,sans-serif;background:var(--field);border-radius:8px;padding:10px}
+summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var(--muted)}
+.bad{color:var(--danger)}
+.icon.alert{position:relative}.icon.alert::after{content:"";position:absolute;top:8px;right:8px;width:9px;height:9px;border-radius:50%;background:var(--danger)}
+.sp-box{display:grid;gap:8px;justify-items:start;margin-top:4px}.sp-box .row{width:100%;margin:0}
+.devs{display:grid;gap:8px}
+.player[data-app=account] .player-frame{height:auto;min-height:0;max-height:none;background:transparent}
+.sp{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 12px;align-items:center;padding:10px 10px 4px}
+.sp img{width:88px;height:88px;border-radius:6px;object-fit:cover}
+.sp-t{grid-column:2;min-width:0}.sp img[hidden]+.sp-t{grid-column:1/3}.sp-t :is(b,span){display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sp-t b{font-weight:600}.sp-t span{color:var(--muted);font-size:.9375rem}
+.sp-c{display:flex}.sp-c .main{background:var(--accent);color:var(--on-accent);border-radius:50%}.flip{transform:scaleX(-1)}
+.sp-dev{grid-column:1/-1;justify-self:start;max-width:100%;overflow:hidden;text-overflow:ellipsis;justify-content:start}
+.player.mini[data-app=account] img{width:48px;height:48px}.player.mini[data-app=account] .sp-dev{display:none}
+
 /* ---- finestre ---- */
 dialog{color:var(--text);background:var(--panel);border:1px solid var(--line);padding:0;margin:auto}
 dialog::backdrop{background:rgb(0 0 0/.62)}
@@ -255,7 +287,7 @@ body.focus{grid-template:"main" minmax(0,1fr) "player" auto/minmax(0,1fr)!import
   .nav{border:0;padding:0 calc(var(--sr) + 10px) 0 10px;border-bottom:1px solid var(--line);background:var(--panel)}
   .nav [data-go=timer]{display:none}
   .view:not(.v-timer){display:none;background:var(--panel);padding-bottom:calc(var(--sb) + 28px);padding-left:20px}
-  body[data-side=studio] [data-v=studio],body[data-side=stats] [data-v=stats],body[data-side=natale] [data-v=natale],body[data-side=musica] [data-v=musica]{display:block}
+  body[data-side=studio] [data-v=studio],body[data-side=piano] [data-v=piano],body[data-side=stats] [data-v=stats],body[data-side=natale] [data-v=natale],body[data-side=musica] [data-v=musica]{display:block}
   .player{margin:0;border-width:1px 0 0 1px;border-radius:0;padding-bottom:var(--sb)}
   .player-frame{height:210px}
   .timer-col{padding-bottom:calc(var(--sb) + 16px)}
@@ -273,12 +305,13 @@ body.focus{grid-template:"main" minmax(0,1fr) "player" auto/minmax(0,1fr)!import
   body:not(.focus) .view.v-music{display:block!important;grid-area:music}
   body:not(.focus,.has-player) .view.v-music{grid-row:2/-1}
   .view:not(.v-timer,.v-music){display:none!important}
-  body[data-left=studio]:not(.focus) [data-v=studio].view,body[data-left=stats]:not(.focus) [data-v=stats].view,body[data-left=natale]:not(.focus) [data-v=natale].view{display:block!important}
+  body[data-left=studio]:not(.focus) [data-v=studio].view,body[data-left=piano]:not(.focus) [data-v=piano].view,body[data-left=stats]:not(.focus) [data-v=stats].view,body[data-left=natale]:not(.focus) [data-v=natale].view{display:block!important}
   .player,.no-panel .player{position:relative;inset:auto;width:auto;margin:0 0 0 0;border:0;border-radius:0}
   .focus .player{border:1px solid var(--line);border-radius:12px;width:380px;margin-right:16px}
   .timer-col{--d:clamp(230px,min(100cqw - 24px,100cqh - 330px),480px);max-width:480px}
 }
-@media (max-width:359px){.chips{gap:2px}.chips button{padding:0 6px}.seg button{font-size:.9375rem}.controls{gap:10px}.start{min-width:140px;padding:0 16px}}
+@media (max-width:480px){.nav button{font-size:.75rem}}
+@media (max-width:359px){.nav button{font-size:.6875rem}.chips{gap:2px}.chips button{padding:0 6px}.seg button{font-size:.9375rem}.controls{gap:10px}.start{min-width:140px;padding:0 16px}}
 /* ---- telefono in orizzontale ---- */
 @media (max-height:480px) and (orientation:landscape) and (max-width:1000px){
   .v-timer{container-type:inline-size}

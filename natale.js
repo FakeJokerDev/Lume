@@ -1,5 +1,5 @@
 // Modalità Natale: scena, neve, albero, Avvento, Speciale feste, calza, ritmo feste.
-import { S, commit, emit, on, esc, dayKey, parseDay, daysBetween, season, inSeason, festeDays, goalFor, poms, dayMs, minLabel } from './store.js';
+import { S, commit, emit, on, esc, dayKey, parseDay, daysBetween, season, inSeason, festeDays, goalFor, poms, dayMs, minLabel, totals } from './store.js';
 import { ask, toast } from './ui.js';
 import { sceneHTML, tree, stocking, art } from './scena.js';
 import { AVVENTO, FESTE } from './natale-testi.js';
@@ -109,7 +109,7 @@ async function openFesta(key) {
   if (!S.xmas.feste[y]?.[n]) { (S.xmas.feste[y] ||= {})[n] = dayKey(); commit('xmas'); if (n === 31 || n === 1 || n === 25) celebrate(); }
   let extra = '', actions = [{ label: 'Chiudi', value: null, primary: true }], pic = art(f.art);
   if (n === 31) {
-    const days = Object.keys(S.log).filter(k => k.startsWith(String(d.getFullYear()))), ms = days.reduce((a, k) => a + dayMs(k), 0), p = days.reduce((a, k) => a + poms(k), 0);
+    const days = Object.keys(totals()).filter(k => k.startsWith(String(d.getFullYear()))), ms = days.reduce((a, k) => a + dayMs(k), 0), p = days.reduce((a, k) => a + poms(k), 0);
     extra = `<div class="recap"><p><b>${minLabel(ms / 6e4)}</b>di studio nel ${d.getFullYear()}</p><p><b>${p}</b>pomodori</p><p><b>${days.filter(k => dayMs(k) >= 6e4).length}</b>giorni di studio</p></div>`;
   }
   if (n === 1) { extra = `<label>Il tuo proposito<textarea name="p" maxlength="300" rows="3" placeholder="Quest'anno, un pomodoro ogni mattina…">${esc(S.xmas.proposito)}</textarea></label>`; actions = [{ label: 'Chiudi', value: null }, { label: 'Salva il proposito', submit: true, primary: true }]; }

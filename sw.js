@@ -1,7 +1,7 @@
 // Service worker: tiene in cache tutta l'app. Se modifichi un file, aumenta VERSIONE.
-const VERSIONE = 'lume-1';
+const VERSIONE = 'lume-2';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'css/style.css', 'css/natale.css',
-  'js/app.js', 'js/store.js', 'js/timer.js', 'js/audio.js', 'js/music.js', 'js/ui.js', 'js/dial.js', 'js/studio.js', 'js/natale.js', 'js/natale-testi.js', 'js/scena.js',
+  'js/app.js', 'js/store.js', 'js/timer.js', 'js/audio.js', 'js/music.js', 'js/ui.js', 'js/dial.js', 'js/studio.js', 'js/natale.js', 'js/natale-testi.js', 'js/scena.js', 'js/piano.js', 'js/sync.js', 'js/spotify.js',
   'fonts/barlow-latin-400-normal.woff2', 'fonts/barlow-latin-500-normal.woff2', 'fonts/barlow-latin-600-normal.woff2', 'fonts/barlow-condensed-latin-500-normal.woff2', 'fonts/grenze-gotisch-latin-500-normal.woff2',
   'fonts/grenze-latin-600-normal.woff2', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
 

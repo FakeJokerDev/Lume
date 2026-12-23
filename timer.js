@@ -16,8 +16,9 @@ export const leftMs = (now = Date.now()) => {
 function arm(phase) { // prepara una fase, ferma
   const T = S.timer;
   T.phase = phase; T.status = 'idle'; T.total = T.left = lenOf(T.mode, phase);
-  T.endAt = T.segStart = T.elapsed = 0;
+  T.endAt = T.segStart = T.elapsed = 0; T.sid = '';
 }
+const touch = () => { S.timer.u = Date.now(); };
 // Registra il tratto studiato fino a `to`.
 function closeSegment(to) {
   const T = S.timer;
@@ -27,10 +28,11 @@ function closeSegment(to) {
 export function start(at = Date.now()) {
   const T = S.timer;
   if (T.status === 'running') return;
-  if (T.status === 'idle' && T.day !== dayKey(at)) { T.cycle = 0; }
+  if (T.status === 'idle') { T.sid = Math.round(at).toString(36); if (T.day !== dayKey(at)) T.cycle = 0; }
   T.day = dayKey(at);
   T.status = 'running'; T.segStart = at;
   if (T.mode !== 'cronometro') T.endAt = at + T.left;
+  touch();
   commit('timer', 'log');
 }
 export function pause() {
@@ -38,15 +40,15 @@ export function pause() {
   if (T.status !== 'running') return;
   const left = leftMs(now), el = elapsedMs(now);
   closeSegment(now);
-  T.status = 'paused'; T.left = left; T.elapsed = T.mode === 'cronometro' ? el : 0; T.segStart = 0;
+  T.status = 'paused'; T.left = left; T.elapsed = T.mode === 'cronometro' ? el : 0; T.segStart = 0; touch();
   commit('timer', 'log');
 }
 export const toggle = () => (S.timer.status === 'running' ? pause() : start());
 export function reset() {
-  closeSegment(Date.now()); arm(S.timer.phase); commit('timer', 'log');
+  closeSegment(Date.now()); arm(S.timer.phase); touch(); commit('timer', 'log');
 }
 export function setMode(mode) {
-  closeSegment(Date.now()); S.timer.mode = mode; arm('studio'); commit('timer', 'log');
+  closeSegment(Date.now()); S.timer.mode = mode; arm('studio'); touch(); commit('timer', 'log');
 }
 export function skip() {
   const T = S.timer;
@@ -54,36 +56,34 @@ export function skip() {
   closeSegment(Date.now());
   if (T.phase === 'lunga') T.cycle = 0;
   arm(T.phase === 'studio' ? 'pausa' : 'studio');
+  touch();
   if (S.settings.auto) start(); else commit('timer', 'log');
   return true;
 }
 // Le durate cambiano subito solo se la fase non è ancora partita.
-export function refreshLength() { if (S.timer.status === 'idle') arm(S.timer.phase); commit('timer', 'settings'); }
+export function refreshLength() { if (S.timer.status === 'idle') { arm(S.timer.phase); touch(); } commit('timer', 'settings'); }
 
 // Cambio di materia o attività a sessione aperta: chiude il tratto e ne apre un altro.
 export function changeSubject(fn) {
   const T = S.timer, now = Date.now();
-  if (T.status === 'running' && T.phase === 'studio') { closeSegment(now); T.segStart = now; }
+  if (T.status === 'running' && T.phase === 'studio') { closeSegment(now); T.segStart = now; touch(); }
   fn(); commit('timer', 'log', 'study');
 }
 
-function creditPom(at) {
-  addPom(at);
-  const t = S.tasks.find(t => t.id === S.current.task);
-  if (t) t.done++;
-}
 function complete() {
   const T = S.timer, at = T.endAt, was = T.phase, mode = T.mode;
   closeSegment(at);
+  const sid = T.sid;
   if (mode === 'pomodoro') {
     let next = 'studio';
     if (was === 'studio') {
-      creditPom(at); T.cycle++;
+      addPom(sid, at, S.current.task, activeSubject()); T.cycle++;
       next = T.cycle >= S.settings.ogni ? 'lunga' : 'pausa';
     } else if (was === 'lunga') T.cycle = 0;
     arm(next);
-    if (S.settings.auto) { T.status = 'running'; T.segStart = at; T.endAt = at + T.total; }
+    if (S.settings.auto) { T.status = 'running'; T.segStart = at; T.endAt = at + T.total; T.sid = Math.round(at).toString(36); }
   } else arm('studio');
+  T.u = at; // stessa data su ogni dispositivo che chiude questa fase
   return { was, mode, at };
 }
 
@@ -100,14 +100,17 @@ function simulateAway(now) {
   return { segs, subject: activeSubject(), final: { phase, cycle, total: L(phase), still, segStart, endAt } };
 }
 export function acceptAway({ segs, subject, final }) {
-  for (const [a, b] of segs) { credit(a, b, subject); creditPom(b); }
+  for (const [a, b] of segs) { credit(a, b, subject); addPom(Math.round(a).toString(36), b, S.current.task, subject); }
   arm(final.phase); S.timer.cycle = final.cycle;
-  if (final.still) Object.assign(S.timer, { status: 'running', segStart: final.segStart, endAt: final.endAt });
+  if (final.still) Object.assign(S.timer, { status: 'running', segStart: final.segStart, endAt: final.endAt, sid: Math.round(final.segStart).toString(36) });
+  touch();
   commit('timer', 'log', 'study');
 }
 
 // Con più schede aperte solo la "guida" chiude le fasi, altrimenti la stessa sessione verrebbe contata due volte.
 // Se la guida è congelata dal browser, dopo 3 secondi un'altra scheda la sostituisce.
+let gate = null, waiting = false, passed = 0;
+export const setGate = fn => { gate = fn; };
 let leader = !navigator.locks, dueSince = 0;
 navigator.locks?.request('lume-guida', () => { leader = true; pulse(); return new Promise(() => {}); }).catch(() => { leader = true; });
 
@@ -116,6 +119,11 @@ export function check(now = Date.now()) {
   if (!due()) { dueSince = 0; return; }
   if (!leader) { dueSince ||= now; if (now - dueSince < 3000) return; }
   dueSince = 0;
+  // Dopo una lunga assenza prima sento gli altri dispositivi: forse la fase è già stata gestita là.
+  if (gate && now - S.timer.endAt > 5000 && passed !== S.timer.endAt) {
+    if (!waiting) { waiting = true; const e = S.timer.endAt; gate().finally(() => { waiting = false; passed = e; check(); }); }
+    return;
+  }
   if (syncFromDisk() && !due()) return; // un'altra scheda ha già chiuso la fase
   let last = complete(), away = null;
   while (due()) {

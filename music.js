@@ -1,5 +1,7 @@
 // Riconoscimento dei link YouTube e Spotify, player incorporato ufficiale, preferiti.
 import { S, commit, esc, uid, emit, on } from './store.js';
+import * as sp from './spotify.js';
+import { ask } from './ui.js';
 
 const APP = { youtube: 'YouTube', spotify: 'Spotify' };
 const KINDS = { playlist: 'Playlist', album: 'Album', track: 'Brano', artist: 'Artista', episode: 'Episodio', show: 'Podcast', video: 'Video' };
@@ -46,7 +48,7 @@ export function parseLink(input) {
     throw new LinkError('È un link Spotify abbreviato, che da qui non si può leggere. Aprilo, poi copia il link completo che inizia con open.spotify.com.', u.href, 'spotify');
   throw new LinkError('Riconosco solo link di YouTube e Spotify.', u.href, u.hostname);
 }
-const spotify = (kind, id) => ({ app: 'spotify', kind, embed: `https://open.spotify.com/embed/${kind}/${id}?utm_source=lume`, open: `https://open.spotify.com/${kind}/${id}` });
+const spotify = (kind, id) => ({ app: 'spotify', kind, uri: `spotify:${kind}:${id}`, embed: `https://open.spotify.com/embed/${kind}/${id}?utm_source=lume`, open: `https://open.spotify.com/${kind}/${id}` });
 
 /* ---------- player ---------- */
 const dock = document.getElementById('player');
@@ -58,7 +60,7 @@ const YTERR = {
   100: 'Il video è stato rimosso oppure è privato.', 101: 'Chi ha pubblicato il video non permette di riprodurlo fuori da YouTube.',
   150: 'Chi ha pubblicato il video non permette di riprodurlo fuori da YouTube.', 153: 'YouTube rifiuta il player perché la pagina non è pubblicata su un indirizzo HTTPS.',
 };
-function fault(msg) { const e = $('.player-err'); e.hidden = !msg; e.querySelector('p').textContent = msg || ''; }
+function fault(msg) { $('.use-embed')?.remove(); const e = $('.player-err'); e.hidden = !msg; e.querySelector('p').textContent = msg || ''; }
 
 let ytApi;
 function loadYT() { // API ufficiale: serve solo a sapere se il video dà errore
@@ -69,10 +71,12 @@ function loadYT() { // API ufficiale: serve solo a sapere se il video dà errore
     s.onerror = () => { ytApi = null; s.remove(); no(); }; document.head.append(s);
   }));
 }
-export function play(url, name = '', { save = true } = {}) {
+export function play(url, name = '', { save = true, embed = false, go = save } = {}) {
   const l = parseLink(url); // può lanciare LinkError
-  now = { url, ...l };
+  clearTimeout(statT); if (now?.account && playing && l.app !== 'spotify') sp.pause().catch(() => {});
+  now = { url, name, ...l };
   clearTimeout(timer); fault('');
+  if (l.app === 'spotify' && sp.connected() && !embed) return playAccount(l, name, save, go);
   const f = document.createElement('iframe');
   f.id = 'yt-' + uid(); f.title = `Player ${APP[l.app]}`;
   f.allow = 'autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture';
@@ -93,9 +97,85 @@ export function play(url, name = '', { save = true } = {}) {
   if (save) { S.music.last = { url, name }; commit('music'); } else emit('music');
 }
 export function stop() {
-  clearTimeout(timer); $('.player-frame').replaceChildren(); dock.hidden = true; now = null;
+  clearTimeout(timer); clearTimeout(statT); if (now?.account && playing) sp.pause().catch(() => {}); playing = false; $('.player-frame').replaceChildren(); dock.hidden = true; now = null;
   document.body.classList.remove('has-player'); S.music.last = null; commit('music');
 }
+
+/* ---------- riproduzione con l'account Spotify ---------- */
+let playing = false, statT = 0, seq = 0, device = localStorage.getItem('lume.spotify.dispositivo') || '';
+const svg = n => `<svg class="i"><use href="#i-${n}"/></svg>`;
+function playAccount(l, name, save, go) {
+  now.account = true; playing = false;
+  dock.dataset.app = 'account'; dock.dataset.kind = l.kind; dock.hidden = false; document.body.classList.add('has-player');
+  $('.player-open').href = $('.player-err a').href = l.open; $('.player-open').textContent = $('.player-err a').textContent = 'Apri in Spotify';
+  $('.player-name').textContent = name || `${KINDS[l.kind]} Spotify`;
+  $('.player-frame').innerHTML = `<div class="sp"><img alt="" hidden><div class="sp-t"><b>${esc(name || KINDS[l.kind])}</b><span>Spotify</span></div>
+    <div class="sp-c"><button class="icon" data-c="prev" aria-label="Brano precedente"><span class="flip">${svg('skip')}</span></button><button class="icon main" data-c="toggle" aria-label="Riproduci">${svg('play')}</button><button class="icon" data-c="next" aria-label="Brano successivo">${svg('skip')}</button></div>
+    <button class="btn small sp-dev" data-c="device">Dove ascoltare</button></div>`;
+  if (save) { S.music.last = { url: now.url, name }; commit('music'); } else emit('music');
+  if (go) control('play'); else status();
+}
+async function status() { // interroga Spotify solo mentre l'app è visibile
+  clearTimeout(statT); if (!now?.account) return; const me = ++seq;
+  if (!document.hidden) try { const st = await sp.now(); if (me !== seq || !now?.account) return; paint(st); } catch (e) { if (me === seq && e.reason === 'auth') fault(e.message); }
+  if (me === seq) statT = setTimeout(status, playing ? 5000 : 15000);
+}
+function paint(st) {
+  const t = st?.item, box = $('.sp'); if (!box) return; playing = !!st?.is_playing;
+  const b = box.querySelector('[data-c=toggle]'); b.innerHTML = svg(playing ? 'pause' : 'play'); b.setAttribute('aria-label', playing ? 'Metti in pausa' : 'Riproduci');
+  if (t) {
+    box.querySelector('b').textContent = t.name; box.querySelector('.sp-t span').textContent = (t.artists || []).map(a => a.name).join(', ') || t.show?.name || '';
+    const src = (t.album?.images || t.images || [])[0]?.url, img = box.querySelector('img'); if (src && /^https:/.test(src)) { if (img.src !== src) img.src = src; img.hidden = false; }
+  }
+  if (st?.device) { box.querySelector('.sp-dev').textContent = `Su ${st.device.id === sp.localId() ? 'questo browser' : st.device.name}`; if (st.device.id && st.device.id !== sp.localId()) remember(st.device.id); }
+}
+const remember = d => { device = d; localStorage.setItem('lume.spotify.dispositivo', d); };
+async function control(c) {
+  const l = now; if (!l?.account) return; fault('');
+  try {
+    if (c === 'next' || c === 'prev') await sp[c]();
+    else if (c === 'device') return pickDevice(false);
+    else if (c === 'toggle' && playing) await sp.pause();
+    else {
+      if (sp.localId()) sp.localDevice(); // sblocca l'audio su iOS dentro il tocco
+      const st = await sp.now().catch(e => { if (e.reason === 'device') return null; throw e; }), same = st?.item && (st.context?.uri === l.uri || st.item.uri === l.uri);
+      const target = st?.device?.id || sp.localId() || (await sp.devices()).find(d => d.is_active || d.id === device)?.id;
+      if (!target) return pickDevice(true);
+      await sp.start(c === 'toggle' && same ? null : l, target);
+    }
+    if (now === l) setTimeout(status, 600);
+  } catch (e) {
+    if (now !== l) return; if (e.reason === 'device') return pickDevice(true);
+    fault(e.message); if (e.reason === 'premium' || e.reason === 'auth') offerEmbed();
+  }
+}
+function offerEmbed() {
+  if ($('.use-embed')) return; const b = document.createElement('button'); b.className = 'btn small use-embed'; b.textContent = 'Usa il player incorporato';
+  b.onclick = () => { b.remove(); play(now.url, now.name, { embed: true }); }; $('.player-err').append(b);
+}
+async function pickDevice(fresh) {
+  const l = now; let list; try { list = await sp.devices(); } catch (e) { return fault(e.message); }
+  const r = await ask({
+    title: 'Dove vuoi ascoltare?', html: `<div class="devs">${list.filter(d => d.id !== sp.localId()).map(d => `<button type="button" class="btn" data-d="${esc(d.id)}">${esc(d.name)}${d.is_active ? ' (in uso)' : ''}</button>`).join('')}<button type="button" class="btn" data-d="qui">In questo browser</button></div>
+      <p class="muted">Non vedi il tuo dispositivo? Apri lì l'app Spotify, fai partire un brano per un attimo e riprova. Su iPhone scegli l'iPhone, non il browser: la musica continua anche a schermo bloccato.</p>`,
+    actions: [{ label: 'Annulla', value: null }],
+    setup: (m, close) => { m.querySelector('.devs').onclick = e => { const b = e.target.closest('[data-d]'); if (b) close(b.dataset.d === 'qui' ? sp.localDevice() : b.dataset.d); }; },
+  });
+  if (!r || now !== l) return;
+  try { const d = await r; if (d !== sp.localId()) remember(d); fresh ? await sp.start(l, d) : await sp.transfer(d); setTimeout(status, 800); }
+  catch (e) { fault(e.message); if (e.reason === 'premium') offerEmbed(); }
+}
+dock.addEventListener('click', e => { const b = e.target.closest('[data-c]'); if (b) control(b.dataset.c); });
+on('spotify', () => { if (now?.account) status(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) status(); });
+const spBox = document.getElementById('spotify-box');
+spBox.onclick = e => {
+  const a = e.target.closest('[data-sp]')?.dataset.sp;
+  if (a === 'on') sp.openConnect();
+  if (a === 'list') sp.openPlaylists((u, n) => attempt(() => play(u, n)));
+  if (a === 'off') { const l = now; if (l?.account) stop(); sp.disconnect(); emit('toast', { text: 'Spotify scollegato da questo dispositivo.' }); }
+};
+
 export const isPlaying = () => !!now;
 export function setMini(v) {
   dock.classList.toggle('mini', v);
@@ -134,6 +214,7 @@ list.onclick = e => {
   }
 };
 export function render() {
+  if (spBox.dataset.on !== String(sp.connected())) { spBox.dataset.on = sp.connected(); spBox.innerHTML = sp.panel(); }
   const cat = S.music.cat, favs = S.music.favs.filter(f => f.cat === cat);
   document.querySelectorAll('#cat-tabs [data-cat]').forEach(b => b.setAttribute('aria-pressed', b.dataset.cat === cat));
   if (document.activeElement !== form.cat) form.cat.value = cat;
@@ -146,7 +227,7 @@ export function render() {
 export function pickXmas() {
   S.music.cat = 'natale';
   const f = S.music.favs.find(f => f.cat === 'natale');
-  if (f && !now) try { play(f.url, f.name); setMini(true); } catch (e) { showError(e); }
+  if (f && !now) try { play(f.url, f.name, { go: false }); setMini(true); } catch (e) { showError(e); }
 }
 on('music all', render);
 export function init() {

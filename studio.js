@@ -1,7 +1,8 @@
 // Attività, materie, esami e statistiche.
-import { S, commit, on, esc, uid, dayKey, parseDay, addDays, daysBetween, dayMs, dayBySubject, goalFor, streak, poms, minLabel, isRest, PALETTE } from './store.js';
+import { S, commit, on, esc, uid, dayKey, parseDay, addDays, daysBetween, dayMs, dayBySubject, goalFor, streak, poms, minLabel, isRest, PALETTE, doneOf } from './store.js';
 import { changeSubject } from './timer.js';
 import { ask, toast } from './ui.js';
+import { todo, useBlock } from './piano.js';
 
 const $ = id => document.getElementById(id);
 export const subj = id => S.subjects.find(s => s.id === id);
@@ -13,7 +14,7 @@ export const subjectOptions = sel => `<option value="">Senza materia</option>` +
 const form = $('task-form');
 form.onsubmit = e => {
   e.preventDefault(); const title = form.elements.title.value.trim(); if (!title) return;
-  const t = { id: uid(), title, subject: form.subject.value || null, est: Math.min(99, Math.max(1, Math.round(+form.est.value) || 1)), done: 0, closed: false };
+  const t = { id: uid(), title, subject: form.subject.value || null, est: Math.min(99, Math.max(1, Math.round(+form.est.value) || 1)), base: 0, closed: false };
   S.tasks.push(t);
   if (!S.current.task && S.timer.status !== 'running') S.current.task = t.id;
   form.elements.title.value = ''; form.est.value = 1; commit('study');
@@ -21,22 +22,22 @@ form.onsubmit = e => {
 
 $('tasks').onclick = async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
-  const i = S.tasks.findIndex(t => t.id === b.closest('li').dataset.id), t = S.tasks[i]; if (!t) return;
+  const i = S.tasks.findIndex(t => t.id === b.closest('li').dataset.id); let t = S.tasks[i]; if (!t) return;
   const cur = S.current.task === t.id;
   if (b.dataset.act === 'pick') changeSubject(() => { S.current.task = cur ? null : t.closed ? S.current.task : t.id; });
   if (b.dataset.act === 'done') changeSubject(() => { if (cur) { S.current.subject = t.subject; S.current.task = null; } t.closed = !t.closed; });
   if (b.dataset.act === 'edit') {
     const r = await ask({
       title: 'Modifica attività', html: `<label>Titolo<input name="title" maxlength="140" required value="${esc(t.title)}"></label><label>Materia<select name="subject">${subjectOptions(t.subject)}</select></label>
-        <div class="row"><label class="grow">Pomodori stimati<input type="number" inputmode="numeric" name="est" min="1" max="99" value="${t.est}"></label><label class="grow">Completati<input type="number" inputmode="numeric" name="done" min="0" max="999" value="${t.done}"></label></div>`,
+        <div class="row"><label class="grow">Pomodori stimati<input type="number" inputmode="numeric" name="est" min="1" max="99" value="${t.est}"></label><label class="grow">Completati<input type="number" inputmode="numeric" name="done" min="0" max="999" value="${doneOf(t)}"></label></div>`,
       actions: [{ label: 'Elimina', value: 'del', danger: true }, { label: 'Annulla', value: null }, { label: 'Salva', submit: true, primary: true }],
     });
-    if (!r) return;
+    t = S.tasks.find(x => x.id === t.id); if (!r || !t) return;
     if (r === 'del') {
       changeSubject(() => { S.tasks = S.tasks.filter(x => x.id !== t.id); if (S.current.task === t.id) S.current.task = null; });
       return toast({ text: `"${t.title}" eliminata.`, action: 'Annulla', fn: () => { S.tasks.splice(i, 0, t); commit('study'); } });
     }
-    changeSubject(() => Object.assign(t, { title: r.title.trim() || t.title, subject: r.subject || null, est: Math.min(99, Math.max(1, Math.round(+r.est) || 1)), done: Math.min(999, Math.max(0, Math.round(+r.done) || 0)) }));
+    changeSubject(() => Object.assign(t, { title: r.title.trim() || t.title, subject: r.subject || null, est: Math.min(99, Math.max(1, Math.round(+r.est) || 1)), base: Math.min(999, Math.max(0, Math.round(+r.done) || 0)) - (doneOf(t) - t.base) }));
   }
 };
 function renderTasks() {
@@ -44,7 +45,7 @@ function renderTasks() {
   const l = [...S.tasks].sort((a, b) => a.closed - b.closed);
   $('tasks').innerHTML = l.length ? l.map(t => `<li data-id="${t.id}" class="task ${t.closed ? 'closed' : ''} ${S.current.task === t.id ? 'on' : ''}">
     <button class="tick" data-act="done" aria-pressed="${t.closed}" aria-label="${t.closed ? 'Riapri' : 'Segna come fatta'}: ${esc(t.title)}">${icon('check')}</button>
-    <button class="body" data-act="pick" aria-pressed="${S.current.task === t.id}"><span class="t">${esc(t.title)}</span><span class="muted">${dot(t.subject)}${esc(subj(t.subject)?.name || 'Senza materia')}, ${t.done} di ${t.est}${S.current.task === t.id ? ', in corso' : ''}</span></button>
+    <button class="body" data-act="pick" aria-pressed="${S.current.task === t.id}"><span class="t">${esc(t.title)}</span><span class="muted">${dot(t.subject)}${esc(subj(t.subject)?.name || 'Senza materia')}, ${doneOf(t)} di ${t.est}${S.current.task === t.id ? ', in corso' : ''}</span></button>
     <button class="icon" data-act="edit" aria-label="Modifica ${esc(t.title)}">${icon('edit')}</button></li>`).join('') : '<li class="empty">Aggiungi la prima attività, poi toccala per lavorarci con il timer.</li>';
 }
 
@@ -57,17 +58,16 @@ async function editSubject(s) {
     actions: [...(s ? [{ label: 'Elimina', value: 'del', danger: true }] : []), { label: 'Annulla', value: null }, { label: 'Salva', submit: true, primary: true }],
     setup: m => { m.querySelector('[name=own]').oninput = e => { e.target.parentNode.style.setProperty('--c', e.target.value); m.querySelector('[value=mio]').checked = true; }; },
   });
-  if (!r) return;
+  if (!r || (s && !(s = subj(s.id)))) return;
   if (r === 'del') {
     // Il tempo già registrato resta nelle statistiche, sotto "Senza materia".
-    const snap = JSON.stringify([S.subjects, S.tasks, S.exams, S.log, S.current]);
+    const snap = JSON.stringify([S.subjects, S.tasks, S.exams, S.plan.blocks, S.current]);
     changeSubject(() => {
       S.subjects = S.subjects.filter(x => x.id !== s.id);
-      for (const x of [...S.tasks, ...S.exams]) if (x.subject === s.id) x.subject = null;
+      for (const x of [...S.tasks, ...S.exams, ...S.plan.blocks]) if (x.subject === s.id) x.subject = null;
       if (S.current.subject === s.id) S.current.subject = null;
-      for (const d of Object.values(S.log)) if (d.ms[s.id]) { d.ms._ = (d.ms._ || 0) + d.ms[s.id]; delete d.ms[s.id]; }
     });
-    return toast({ text: `"${s.name}" eliminata. Il tempo studiato resta nelle statistiche.`, action: 'Annulla', fn: () => { [S.subjects, S.tasks, S.exams, S.log, S.current] = JSON.parse(snap); commit('study', 'log'); } });
+    return toast({ text: `"${s.name}" eliminata. Il tempo studiato resta nelle statistiche.`, action: 'Annulla', fn: () => { [S.subjects, S.tasks, S.exams, S.plan.blocks, S.current] = JSON.parse(snap); commit('study', 'log'); } });
   }
   const color = r.color === 'mio' ? r.own : r.color, name = r.name.trim(); if (!name) return;
   if (s) Object.assign(s, { name, color }); else S.subjects.push({ id: uid(), name, color });
@@ -82,10 +82,10 @@ async function editExam(x) {
     title: x ? 'Modifica esame' : 'Nuovo esame', html: `<label>Nome<input name="name" maxlength="80" required value="${esc(x?.name || '')}" placeholder="Scritto di Fisica 1"></label><label>Data<input type="date" name="date" required value="${x?.date || ''}"></label><label>Materia<select name="subject">${subjectOptions(x?.subject)}</select></label>`,
     actions: [...(x ? [{ label: 'Elimina', value: 'del', danger: true }] : []), { label: 'Annulla', value: null }, { label: 'Salva', submit: true, primary: true }],
   });
-  if (!r) return;
+  if (!r || (x && !(x = S.exams.find(y => y.id === x.id)))) return;
   if (r === 'del') { S.exams = S.exams.filter(y => y !== x); commit('study'); return toast({ text: `"${x.name}" eliminato.`, action: 'Annulla', fn: () => { S.exams.push(x); commit('study'); } }); }
   const v = { name: r.name.trim(), date: r.date, subject: r.subject || null }; if (!v.name || !v.date) return;
-  x ? Object.assign(x, v) : S.exams.push({ id: uid(), ...v }); commit('study');
+  x ? Object.assign(x, v) : S.exams.push({ id: uid(), ...v, ore: 0, dal: dayKey() }); commit('study');
 }
 $('add-exam').onclick = () => editExam();
 $('exams').onclick = e => { const b = e.target.closest('[data-id]'); if (b) editExam(S.exams.find(x => x.id === b.dataset.id)); };
@@ -99,14 +99,15 @@ function renderExams() {
 
 /* ---------- scelta dell'attività corrente ---------- */
 export async function pickCurrent() {
-  const open = S.tasks.filter(t => !t.closed), cs = S.current;
+  const open = S.tasks.filter(t => !t.closed), cs = S.current, plan = todo();
   const r = await ask({
-    title: 'Su cosa lavori?', html: `<div class="pick">${open.map(t => `<label><input type="radio" name="w" value="t:${t.id}" ${cs.task === t.id ? 'checked' : ''}><span>${dot(t.subject)}${esc(t.title)}<small>${t.done} di ${t.est}</small></span></label>`).join('')}
+    title: 'Su cosa lavori?', html: `<div class="pick">${plan.length ? `<p class="muted">Dal piano di oggi</p>${plan.map(b => `<label><input type="radio" name="w" value="b:${b.id}"><span>${dot(b.subject)}${esc(b.title || S.tasks.find(t => t.id === b.task)?.title || subj(b.subject)?.name || 'Studio')}<small>${b.start}</small></span></label>`).join('')}<p class="muted">Attività</p>` : ''}${open.map(t => `<label><input type="radio" name="w" value="t:${t.id}" ${cs.task === t.id ? 'checked' : ''}><span>${dot(t.subject)}${esc(t.title)}<small>${doneOf(t)} di ${t.est}</small></span></label>`).join('')}
       ${open.length && S.subjects.length ? '<p class="muted">Oppure solo una materia</p>' : ''}${S.subjects.map(s => `<label><input type="radio" name="w" value="s:${s.id}" ${!cs.task && cs.subject === s.id ? 'checked' : ''}><span>${dot(s.id)}${esc(s.name)}</span></label>`).join('')}
       <label><input type="radio" name="w" value="" ${!cs.task && !cs.subject ? 'checked' : ''}><span>Studio libero</span></label></div>${open.length || S.subjects.length ? '' : '<p class="muted">Aggiungi attività e materie dalla sezione Studio.</p>'}`,
     actions: [{ label: 'Annulla', value: null }, { label: 'Scegli', submit: true, primary: true }],
   });
   if (!r) return; const [k, id] = (r.w || '').split(':');
+  if (k === 'b') { const b = S.plan.blocks.find(b => b.id === id); return b && useBlock(b); }
   changeSubject(() => { S.current = { task: k === 't' ? id : null, subject: k === 's' ? id : null }; });
 }
 

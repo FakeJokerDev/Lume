@@ -1,10 +1,13 @@
-import { S, commit, save, on, emit, esc, dayKey, dayMs, goalFor, hhmm, minLabel, PRESETS, SOUNDS, THEMES, exportJSON, parseImport, replaceAll, restoreBackup, wipe, inSeason, isRest } from './store.js';
+import { S, commit, save, on, emit, esc, dayKey, dayMs, goalFor, hhmm, minLabel, PRESETS, SOUNDS, THEMES, exportJSON, parseImport, replaceAll, restoreBackup, wipe, inSeason, isRest, doneOf, totals } from './store.js';
 import * as timer from './timer.js';
 import * as audio from './audio.js';
 import * as music from './music.js';
 import * as natale from './natale.js';
 import { ask, toast } from './ui.js';
 import * as dial from './dial.js';
+import * as sync from './sync.js';
+import * as spotify from './spotify.js';
+import * as piano from './piano.js';
 import { subj, pickCurrent, renderStudy, renderStats } from './studio.js';
 
 const $ = id => document.getElementById(id), root = document.documentElement, body = document.body;
@@ -44,7 +47,7 @@ function go(v, keep) {
   if (!keep) body.dataset.view = v;
   if (v !== 'timer') body.dataset.side = v;
   if (v !== 'timer' && v !== 'musica') body.dataset.left = v;
-  if (v === 'stats') renderStats();
+  if (v === 'stats') renderStats(); if (v === 'piano') piano.render();
   syncNav();
 }
 const wide = matchMedia('(min-width: 700px)'), desk = matchMedia('(min-width: 1200px)');
@@ -57,6 +60,7 @@ function syncNav() {
 body.dataset.left = 'studio';
 document.querySelector('.nav').onclick = e => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); };
 wide.addEventListener('change', syncNav); desk.addEventListener('change', syncNav);
+on('go', v => go(v));
 $('b-panel').onclick = () => { S.settings.panel = !S.settings.panel; save(); syncNav(); };
 
 /* ---------- vista timer ---------- */
@@ -100,7 +104,7 @@ function renderTimer() {
   $('b-reset').disabled = idle; $('b-skip').disabled = !pomo;
   $('b-reset').setAttribute('aria-label', T.mode === 'cronometro' ? 'Azzera il cronometro' : 'Azzera la fase');
   const t = S.tasks.find(x => x.id === S.current.task), s = subj(t ? t.subject : S.current.subject);
-  $('current').innerHTML = `<i class="dot" style="background:${s?.color || 'var(--line2)'}"></i><span class="body"><span class="t">${esc(t?.title || s?.name || 'Studio libero')}</span><span class="muted">${t ? `${s ? esc(s.name) + ', ' : ''}${t.done} di ${t.est} pomodori` : s ? 'Nessuna attività scelta' : 'Tocca per scegliere un\'attività'}</span></span><span class="muted go">Cambia</span>`;
+  $('current').innerHTML = `<i class="dot" style="background:${s?.color || 'var(--line2)'}"></i><span class="body"><span class="t">${esc(t?.title || s?.name || 'Studio libero')}</span><span class="muted">${t ? `${s ? esc(s.name) + ', ' : ''}${doneOf(t)} di ${t.est} pomodori` : s ? 'Nessuna attività scelta' : 'Tocca per scegliere un\'attività'}</span></span><span class="muted go">Cambia</span>`;
   dial.draw(); renderGoal(); shown = ''; tick();
 }
 on('timer study all settings xmas', renderTimer);
@@ -251,8 +255,9 @@ function renderSettings() {
     <section><h3>Avvisi di fine fase</h3>${sw('sfx', 'Suono')}<label class="slider"><span>Volume</span><input type="range" min="0" max="100" data-vol value="${s.sfxVol * 100}"></label><button class="btn" data-a="test">Prova il suono</button>
       ${navigator.audioSession ? sw('silenzioso', 'Suona anche in modalità silenziosa', 'Può mettere in pausa la musica di altre app') : ''}${sw('notifiche', 'Notifica', notifState(), nOff)}
       <div class="note ${isIOS ? 'strong' : ''}"><p>${IOS_NOTE}</p></div></section>
-    <section><h3>Dati</h3><p class="muted">Tutto resta su questo dispositivo, senza sincronizzazione. Per passare i dati a un altro, esporta qui e importa là.</p><div class="row"><button class="btn grow" data-a="export">Esporta JSON</button><button class="btn grow" data-a="import">Importa JSON</button></div><input type="file" id="imp" accept=".json,application/json" hidden><button class="btn danger" data-a="wipe">Cancella tutti i dati</button></section>
-    ${standalone() ? '' : `<section><h3>Installazione</h3>${installEvt ? '<button class="btn primary" data-a="install">Installa Lume</button>' : `<p>${isIOS ? 'Apri questa pagina in Safari, tocca Condividi e poi "Aggiungi alla schermata Home". L\'app installata si apre a schermo intero e ha dati separati da Safari: esportali prima, se ne hai già.' : 'Con Chrome o Edge usa l\'icona di installazione nella barra degli indirizzi.'}</p>`}</section>`}
+    <section><h3>Sincronizzazione</h3><div id="sync-box">${sync.html()}</div></section>
+    <section><h3>Dati</h3><p class="muted">Una copia di sicurezza da conservare dove vuoi. Token e accessi non vengono esportati.</p><div class="row"><button class="btn grow" data-a="export">Esporta JSON</button><button class="btn grow" data-a="import">Importa JSON</button></div><input type="file" id="imp" accept=".json,application/json" hidden><button class="btn danger" data-a="wipe">Cancella tutti i dati</button></section>
+    ${standalone() ? '' : `<section><h3>Installazione</h3>${installEvt ? '<button class="btn primary" data-a="install">Installa Lume</button>' : `<p>${isIOS ? 'Apri questa pagina in Safari, tocca Condividi e poi "Aggiungi alla schermata Home". L\'app installata si apre a schermo intero e ha dati separati da Safari: collega la sincronizzazione o esportali prima, se ne hai già.' : 'Con Chrome o Edge usa l\'icona di installazione nella barra degli indirizzi.'}</p>`}</section>`}
     <section class="keys"><h3>Scorciatoie da tastiera</h3><dl><div><dt>Spazio</dt><dd>avvia o metti in pausa</dd></div><div><dt>R</dt><dd>azzera la fase</dd></div><div><dt>N</dt><dd>fase successiva</dd></div><div><dt>F</dt><dd>schermo intero</dd></div><div><dt>C</dt><dd>modalità focus</dd></div></dl><p class="muted">Se hai appena usato il player musicale, fai clic fuori: finché è attivo riceve lui i tasti.</p></section></div>`;
 }
 $('b-settings').onclick = () => { renderSettings(); sheet.showModal(); };
@@ -260,10 +265,14 @@ sheet.addEventListener('click', async e => {
   if (e.target === sheet || e.target.closest('[data-close]')) return sheet.close();
   const a = e.target.closest('[data-a]')?.dataset.a;
   if (a === 'test') { if (!S.settings.sfx) toast({ text: 'Il suono è disattivato.' }); audio.chime('studio'); }
-  if (a === 'export') exportFile();
+  if (a === 'export') shareFile(`lume-${dayKey()}.json`, exportJSON(), 'application/json');
+  if (a === 'sync-setup') { sheet.close(); await sync.openSetup(); if (sync.connected()) { renderSettings(); sheet.showModal(); } }
+  if (a === 'sync-now') sync.sync();
+  if (a === 'sync-code') { try { await navigator.clipboard.writeText(sync.code()); toast({ text: 'Codice copiato. Incollalo in Lume sull\'altro dispositivo.' }); } catch { sheet.close(); ask({ title: 'Codice di collegamento', html: `<textarea readonly rows="5">${esc(sync.code())}</textarea>` }); } }
+  if (a === 'sync-off') { sync.disconnect(); toast({ text: 'Dispositivo scollegato. I dati restano qui e su GitHub.' }); }
   if (a === 'import') $('imp').click();
   if (a === 'install' && installEvt) { installEvt.prompt(); await installEvt.userChoice; installEvt = null; renderSettings(); }
-  if (a === 'wipe') { sheet.close(); if (await ask({ title: 'Cancellare tutti i dati?', html: '<p>Spariscono materie, attività, esami, statistiche, playlist e calendario su questo dispositivo.</p>', actions: [{ label: 'Annulla', value: false }, { label: 'Cancella tutto', value: true, danger: true }] })) { wipe(); toast({ text: 'Dati cancellati.', action: 'Annulla', fn: restoreBackup, ms: 12000 }); } }
+  if (a === 'wipe') { sheet.close(); if (await ask({ title: 'Cancellare tutti i dati?', html: '<p>Spariscono materie, attività, esami, statistiche, playlist, piano e calendario su questo dispositivo.' + (sync.connected() ? ' La sincronizzazione viene scollegata: gli altri dispositivi e la copia su GitHub non cambiano.' : '') + '</p>', actions: [{ label: 'Annulla', value: false }, { label: 'Cancella tutto', value: true, danger: true }] })) { sync.disconnect(); wipe(); toast({ text: 'Dati cancellati.', action: 'Annulla', fn: restoreBackup, ms: 12000 }); } }
 });
 sheet.addEventListener('change', async e => {
   const t = e.target, s = S.settings;
@@ -280,12 +289,14 @@ sheet.addEventListener('change', async e => {
     const f = t.files[0]; t.value = '';
     try {
       const next = parseImport(await f.text()); sheet.close();
-      if (await ask({ title: 'Sostituire i dati di questo dispositivo?', html: `<p>Il file contiene ${next.subjects.length} materie, ${next.tasks.length} attività e ${Object.keys(next.log).length} giorni di studio. Prende il posto di quello che c'è ora.</p>`, actions: [{ label: 'Annulla', value: false }, { label: 'Importa', value: true, primary: true }] })) { replaceAll(next); toast({ text: 'Dati importati.', action: 'Annulla', fn: restoreBackup, ms: 12000 }); }
+      if (await ask({ title: 'Sostituire i dati di questo dispositivo?', html: `<p>Il file contiene ${next.subjects.length} materie, ${next.tasks.length} attività e ${Object.keys(totals(next)).length} giorni di studio. Prende il posto di quello che c'è ora.${sync.connected() ? ' La modifica arriva anche agli altri dispositivi collegati, dove il tempo già studiato resta.' : ''}</p>`, actions: [{ label: 'Annulla', value: false }, { label: 'Importa', value: true, primary: true }] })) { replaceAll(next); toast({ text: 'Dati importati.', action: 'Annulla', fn: restoreBackup, ms: 12000 }); }
     } catch (err) { sheet.close(); ask({ title: 'Importazione non riuscita', html: `<p>${esc(err.message)}</p>` }); }
   }
 });
-async function exportFile() {
-  const name = `lume-${dayKey()}.json`, blob = new Blob([exportJSON()], { type: 'application/json' }), file = new File([blob], name, { type: 'application/json' });
+on('sync', () => { const b = $('sync-box'); if (b && sheet.open) b.innerHTML = sync.html(); $('b-settings').classList.toggle('alert', sync.state.status === 'error'); });
+on('file', f => shareFile(f.name, f.text, f.type));
+async function shareFile(name, text, type) {
+  const blob = new Blob([text], { type }), file = new File([blob], name, { type });
   if (isIOS && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3e4);
 }
@@ -305,5 +316,5 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
 navigator.storage?.persist?.().catch(() => {});
 timer.check();
 setTheme(S.settings.theme, true);
-renderStudy(); renderStats(); music.init(); wake();
-natale.propose();
+renderStudy(); renderStats(); piano.render(); music.init(); wake(); sync.init();
+spotify.handleReturn().finally(natale.propose);
